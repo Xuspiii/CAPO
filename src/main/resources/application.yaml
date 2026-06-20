@@ -1,0 +1,106 @@
+spring:
+  application:
+    name: capo
+  # CAPO is a batch/agent app, not a web service. Embabel pulls webflux onto the classpath but we
+  # expose no endpoints, so run without any web server.
+  main:
+    web-application-type: none
+  # Optional local secrets (gitignored). Create secrets.properties at the project root with your
+  # keys (e.g. ANTHROPIC_API_KEY=sk-ant-...); Spring loads it automatically for every run — no env
+  # vars needed. "optional:" means the app still boots if the file is absent.
+  config:
+    import: "optional:file:./secrets.properties"
+
+# Embabel agent platform. A non-blank placeholder lets the platform initialize and the
+# context boot WITHOUT a real key (the default brain is rule-based and never calls the LLM). To use
+# the LLM brain, export a real ANTHROPIC_API_KEY and set capo.brain=llm. The Anthropic client is
+# lazy, so the placeholder triggers no network call.
+embabel:
+  models:
+    # Embabel's out-of-box default is an OpenAI model; we only ship the Anthropic starter, so point
+    # the platform default at an available Claude model. Haiku for cheap testing;
+    # bump to claude-sonnet-4-6 for the final demo.
+    default-llm: claude-haiku-4-5
+  agent:
+    platform:
+      models:
+        anthropic:
+          api-key: ${ANTHROPIC_API_KEY:not-set}
+
+capo:
+  # ERC-8004 agent identity — minted once by scripts/register_identity.py (BSC testnet).
+  # Defaults to the minted id; override with CAPO_AGENT_ID if you ever re-register.
+  agent-id: ${CAPO_AGENT_ID:1459}
+  # Rebalance cadence. Daily on testnet; configurable.
+  cadence: daily
+  # Judgment brain: rule-based (deterministic, offline, default) | llm (Embabel + Claude, needs ANTHROPIC_API_KEY).
+  brain: ${CAPO_BRAIN:rule-based}
+  # LLM sampling temperature for the judgment calls. Low (~0) = reproducible, conservative.
+  llm-temperature: 0.0
+  # Starting NAV (stablecoin units) to seed the portfolio on the first run.
+  initial-nav-usd: "1000"
+  # On-demand trigger: run ONE cycle at startup then exit. Also triggerable with the program arg --run-cycle.
+  run-once: ${CAPO_RUN_ONCE:false}
+  # Embabel GOAP showcase: register the @Agent so the cycle can run through Embabel's planner
+  # (program arg --run-goap). Off by default — the plain CycleRunner is the primary path.
+  embabel-goap: ${CAPO_EMBABEL_GOAP:false}
+  # Autonomous trigger: cron-driven cycles while the app is up. Off by default.
+  scheduled:
+    enabled: ${CAPO_SCHEDULED_ENABLED:false}
+    cron: "0 0 0 * * *"   # daily at midnight
+  # CoinMarketCap data. Blank api-key → offline FixtureCmcClient. Key from secrets.properties.
+  cmc:
+    api-key: ${CMC_API_KEY:}
+    rest-base-url: https://pro-api.coinmarketcap.com
+    mcp-url: https://mcp.coinmarketcap.com/mcp
+    # x402 self-funded data: per-cycle QUOTES paid on-chain via the twak CLI (~$0.01/cycle). Off by
+    # default. NOTE: CMC monetizes only cryptocurrency/quotes/latest via x402 — global-metrics/
+    # fear-and-greed have no x402 route, so Fear&Greed + dominance stay on the API-key REST.
+    x402-enabled: ${CAPO_CMC_X402_ENABLED:false}
+  # Stablecoin that absorbs all clamped/redistributed weight. USDC (the mainnet agent wallet is
+  # funded in BSC USDC).
+  stable-symbol: USDC
+  # Curated BEP-20 universe (risk tokens + the stable). ALL must be in the BNB Hack eligible-token
+  # list (149 CMC-listed BEP-20s) or their trades don't count. WBNB/BTCB were dropped (not in-list).
+  # ETH/CAKE/LINK/TWT are in-list + liquid on PancakeSwap; CAKE & TWT are BSC-native (thematic).
+  universe:
+    - ETH
+    - CAKE
+    - LINK
+    - TWT
+    - USDC
+  # Deterministic risk-policy parameters. ALL VALUES TUNABLE — testnet-demo defaults,
+  # not investment advice. Quoted so they bind to BigDecimal exactly.
+  policy:
+    max-position-weight: "0.25"   # no single non-stable asset above 25%
+    risk-cap-risk-on: "0.80"      # total risk exposure cap, risk-on regime
+    risk-cap-neutral: "0.50"      # ... neutral regime
+    risk-cap-risk-off: "0.20"     # ... risk-off regime
+    max-drawdown: "0.15"          # breaker trips → liquidate to stable + HALT
+    min-rebalance-delta: "0.05"   # min per-token weight move to emit a swap (anti-churn)
+
+  # Execution backend. PAPER (default) = simulated, safe.
+  # TWAK_MAINNET = REAL swaps via Trust Wallet on BSC mainnet with REAL funds.
+  # Switch with the env var below; no code change needed.
+  execution:
+    mode: ${CAPO_EXECUTION_MODE:PAPER}   # PAPER | TWAK_MAINNET
+    max-swap-notional: "5"               # HARD per-swap cap in stablecoin units (~€5) — real-money safety net
+    # The twak CLI signs swaps locally; CAPO shells out to it (TwakCliExecutionAdapter) and passes
+    # these secrets to the subprocess via env. access-id/hmac authenticate the CLI to TWAK's backend;
+    # wallet-password unlocks the local HD wallet for signing. All from env; never commit.
+    twak:
+      base-url: https://tws.trustwallet.com
+      access-id: ${TWAK_ACCESS_ID:}
+      hmac-secret: ${TWAK_HMAC_SECRET:}
+      wallet-password: ${TWAK_WALLET_PASSWORD:}
+      chain: bsc                         # TWAK key for BSC mainnet
+      wallet-address: ${TWAK_WALLET_ADDRESS:}   # from `twak wallet address --chain bsc`
+      # Slippage-protection guardrail: max price move (%) before the swap reverts. Appended as
+      # `<slippage-flag> <value>`; set to 0 to omit.
+      max-slippage-pct: "1.0"
+      slippage-flag: "--slippage"
+      # Symbol → BEP-20 contract for tokens twak can't resolve by symbol: ETH/TWT/WBNB resolve by
+      # symbol; CAKE/LINK return TOKEN_NOT_FOUND → must swap by contract.
+      token-contracts:
+        CAKE: "0x0E09FaBB73Bd3Ade0a17ECC321fD13a19e81cE82"   # PancakeSwap CAKE (verified)
+        LINK: "0xF8A0BF9cF54Bb92F17374d9e9A321E6a111a51bD"   # BEP-20 LINK (verified)

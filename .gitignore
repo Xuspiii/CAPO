@@ -1,0 +1,47 @@
+HELP.md
+target/
+# CAPO runtime flat-file output (state.json, cycles/, cycles.csv) — never commit
+/data/
+# Local secrets (API keys) — never commit
+/secrets.properties
+# Identity-registration script secrets + output (scripts/register_identity.py) — never commit
+/scripts/.env
+/scripts/agent-identity.json
+# Python bytecode cache
+__pycache__/
+*.pyc
+# Internal-only — kept out of the public submission repo (owner decision)
+/docs/
+/video/
+/CLAUDE.md
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
